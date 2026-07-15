@@ -1,0 +1,88 @@
+Báo cáo thiết kế kiến trúc
+Hệ thống đăng ký workshop cho sinh viên
+
+PHẦN 1: PHÂN TÍCH NHU CẦU
+
+1.1. Khách hàng đang gặp vấn đề gì
+
+Trung tâm đào tạo hiện quản lý việc đăng ký workshop bằng Google Form và Excel, dẫn đến sinh viên đăng ký trùng workshop, workshop nhận đăng ký vượt quá số lượng tối đa, workshop đã đóng vẫn tiếp tục nhận đăng ký, và nhân viên phải tổng hợp dữ liệu thủ công để biết sinh viên nào tham gia workshop nào. Bản chất vấn đề là hệ thống hiện tại không có bất kỳ ràng buộc nghiệp vụ nào được kiểm tra tự động tại thời điểm đăng ký.
+
+1.2. Người dùng chính của hệ thống
+
+Có hai nhóm người dùng chính. Sinh viên là người thực hiện đăng ký, xem workshop, hủy đăng ký. Nhân viên trung tâm đào tạo là người tạo workshop, theo dõi danh sách sinh viên tham gia từng workshop và danh sách workshop mà từng sinh viên đã đăng ký.
+
+1.3. Hệ thống cần giải quyết những chức năng nào
+
+Hệ thống cần quản lý thông tin sinh viên, quản lý thông tin workshop, cho phép tạo đăng ký với đầy đủ kiểm tra ràng buộc nghiệp vụ, cho phép hủy đăng ký, và cung cấp hai chiều tra cứu quan hệ: từ sinh viên xem ra workshop, và từ workshop xem ra sinh viên.
+
+1.4. Chức năng quan trọng nhất
+
+Chức năng đăng ký workshop (POST /registrations) là chức năng quan trọng nhất, vì đây là nơi tập trung toàn bộ ràng buộc nghiệp vụ của hệ thống: sinh viên tồn tại và đang hoạt động, workshop tồn tại, đang mở và chưa bắt đầu, chưa đăng ký trùng, và còn chỗ trống. Đây cũng chính là nghiệp vụ gây ra hầu hết vấn đề khi còn quản lý thủ công bằng Excel.
+
+PHẦN 2: CÁC QUYẾT ĐỊNH THIẾT KẾ
+
+2.1. Trạng thái của Workshop
+
+Workshop có ba trạng thái: OPEN (đang mở, nhận đăng ký), CLOSED (đã đóng, không nhận đăng ký mới nhưng dữ liệu đăng ký cũ vẫn giữ nguyên), và CANCELLED (workshop bị hủy hoàn toàn, không tổ chức nữa). Việc tách CLOSED và CANCELLED cho phép phân biệt giữa một workshop đã diễn ra bình thường và đã đóng đăng ký, với một workshop bị hủy giữa chừng, hai trường hợp này cần được xử lý khác nhau khi thống kê hoặc thông báo cho sinh viên.
+
+2.2. Trạng thái của Student
+
+Student có hai trạng thái: ACTIVE (đang là sinh viên, được phép đăng ký workshop) và INACTIVE (đã nghỉ học hoặc bị khóa tài khoản, không được phép đăng ký workshop mới). Dữ liệu đăng ký cũ của sinh viên INACTIVE vẫn được giữ lại để phục vụ lịch sử, chỉ chặn ở bước tạo đăng ký mới.
+
+2.3. Khi sinh viên hủy đăng ký: xóa dữ liệu hay đổi trạng thái
+
+Registration được thiết kế với trường status gồm REGISTERED và CANCELLED, và việc hủy đăng ký là cập nhật status thành CANCELLED chứ không xóa bản ghi. Lý do là dữ liệu đăng ký, kể cả đã hủy, vẫn có giá trị thống kê cho trung tâm đào tạo, ví dụ để biết workshop nào có tỷ lệ hủy cao. Xóa cứng (hard delete) sẽ làm mất hoàn toàn lịch sử này. Đây cũng là lý do endpoint hủy đăng ký được thiết kế là PUT /registrations/{id} thay vì DELETE, vì bản chất thao tác là cập nhật trạng thái chứ không phải xóa tài nguyên.
+
+2.4. Có cho phép sinh viên không còn hoạt động đăng ký không
+
+Không cho phép. Sinh viên có status INACTIVE bị chặn ngay ở bước tạo đăng ký mới, trả về lỗi 400 Bad Request, vì một sinh viên không còn hoạt động trong hệ thống thì không có cơ sở để tham gia hoạt động mới của trung tâm.
+
+2.5. Khi workshop đã bắt đầu thì có được đăng ký không
+
+Không được phép. Ngoài việc kiểm tra status phải là OPEN, hệ thống còn so sánh thời điểm hiện tại với start_time của workshop. Nếu thời điểm hiện tại đã vượt qua start_time, hệ thống từ chối đăng ký dù status vẫn đang là OPEN, vì trên thực tế nhân viên có thể quên cập nhật trạng thái workshop sau khi nó đã khai giảng. Đây là một ràng buộc bổ sung để tăng độ an toàn của nghiệp vụ, không chỉ phụ thuộc vào việc cập nhật thủ công của nhân viên.
+
+2.6. Khi workshop bị hủy thì các đăng ký được xử lý thế nào
+
+Trong phạm vi tối thiểu của bài tập, hệ thống chưa cung cấp API cập nhật trạng thái workshop, nên trường hợp workshop chuyển sang CANCELLED chưa xảy ra qua API. Thiết kế dự trù cho việc mở rộng sau này: khi workshop chuyển sang CANCELLED, toàn bộ Registration có status REGISTERED thuộc workshop đó nên được tự động cập nhật sang CANCELLED, thực hiện trong cùng service xử lý cập nhật workshop để bảo đảm tính nhất quán dữ liệu.
+
+2.7. Email hay mã sinh viên cần duy nhất
+
+Cả hai đều cần duy nhất trong toàn hệ thống. student_code là định danh nghiệp vụ chính do trung tâm cấp phát, dùng để tra cứu sinh viên trong các hệ thống khác của trung tâm, còn email là kênh liên lạc và cũng thường được dùng làm tài khoản đăng nhập nếu hệ thống mở rộng sau này, nên cả hai đều không được trùng.
+
+2.8. API nên trả về dữ liệu phẳng hay dữ liệu lồng nhau
+
+Danh sách workshop của một sinh viên và danh sách sinh viên của một workshop đều trả về dữ liệu phẳng, tức chỉ gồm các trường cần thiết để hiển thị (ví dụ id, title, start_time cho workshop; id, full_name, email cho sinh viên), không lồng toàn bộ đối tượng Registration vào bên trong. Lý do là hai API này phục vụ mục đích hiển thị danh sách, phía client thường không cần đến các trường như registered_at hay id của Registration ngay tại bước liệt kê, việc trả dữ liệu phẳng giúp payload gọn hơn và dễ dùng trực tiếp cho giao diện.
+
+2.9. Những chức năng nào cần tách thành service
+
+Toàn bộ logic nghiệp vụ được tách theo từng thực thể thành ba service riêng: student_service.py xử lý tạo và tra cứu sinh viên cùng việc lấy danh sách workshop của một sinh viên; workshop_service.py xử lý tạo và tra cứu workshop cùng việc lấy danh sách sinh viên của một workshop; registration_service.py xử lý tạo đăng ký với đầy đủ năm bước kiểm tra ràng buộc, và xử lý hủy đăng ký. Việc tách theo thực thể giúp mỗi service chỉ phụ thuộc vào một nhóm quy tắc nghiệp vụ rõ ràng, dễ kiểm thử và mở rộng độc lập.
+
+PHẦN 3: THIẾT KẾ CƠ SỞ DỮ LIỆU
+
+3.1. Các bảng
+
+Hệ thống gồm ba bảng: students, workshops, registrations.
+
+3.2. Bảng students
+
+Khóa chính: id (Integer, tự tăng).
+Các trường khác: student_code (String, duy nhất), full_name (String), email (String, duy nhất), status (String, ACTIVE hoặc INACTIVE).
+Không có khóa ngoại.
+
+3.3. Bảng workshops
+
+Khóa chính: id (Integer, tự tăng).
+Các trường khác: title (String), description (String), maximum_participants (Integer), status (String, OPEN, CLOSED hoặc CANCELLED), start_time (DateTime).
+Không có khóa ngoại.
+
+3.4. Bảng registrations
+
+Khóa chính: id (Integer, tự tăng).
+Khóa ngoại: student_id tham chiếu đến students.id, workshop_id tham chiếu đến workshops.id.
+Các trường khác: registered_at (DateTime, gán tự động khi tạo), status (String, REGISTERED hoặc CANCELLED).
+
+3.5. Loại quan hệ
+
+students và registrations có quan hệ một-nhiều: một sinh viên có thể có nhiều bản ghi registration.
+workshops và registrations có quan hệ một-nhiều: một workshop có thể có nhiều bản ghi registration.
+Kết hợp lại, students và workshops có quan hệ nhiều-nhiều thông qua bảng trung gian registrations, đúng theo mô hình Student N ── N Workshop.
